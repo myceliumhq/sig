@@ -14,10 +14,10 @@ allowBuilds:
 
 minimumReleaseAgeExclude:
   - '@myceliumhq/dev-config@0.1.0'
-  - '@myceliumhq/index@1.1.1'
+  - '@myceliumhq/index@1.1.1 || 2.0.0'
   - '@myceliumhq/mcp@0.1.0'
   - '@myceliumhq/toolkit@0.1.0'
-  - '@myceliumhq/semanticd@1.1.0'
+  - '@myceliumhq/semanticd@1.1.0 || 2.0.0'
   - '@myceliumhq/embed@1.0.0'
 
 # Pin vulnerable Zod 4 resolutions to a patched, compatible release.
