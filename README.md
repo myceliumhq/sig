@@ -175,6 +175,12 @@ export EMBEDDING_PROVIDER=local   # zero-API-key CPU model; or openai-compatible
 sig-semanticd   # or: npx -p @myceliumhq/sig sig-semanticd
 ```
 
+The sidecar stores its index in SQLite by default. To use PostgreSQL instead, set
+`SEMANTICD_POSTGRES_URL` to a connection URL for a dedicated database or schema. PostgreSQL
+requires pgvector 0.5.0 or later and the `vector` extension enabled (`CREATE EXTENSION vector`).
+Switching backends does not migrate the existing index; the sidecar rebuilds it by syncing the
+message store. See the semanticd README for the full configuration and migration notes.
+
 Or as a container: `ghcr.io/myceliumhq/sig-semanticd:<version>` (built from `Dockerfile.semanticd`,
 published on every tagged release). Once it's running, point the CLI and MCP server at it with
 `SIGNAL_SEMANTICD_URL` — `sig search` fuses its own lexical results with the sidecar's automatically
