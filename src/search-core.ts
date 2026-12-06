@@ -1,5 +1,6 @@
 import { reciprocalRankFusion } from "@myceliumhq/index";
-import type { MessageRow, MessageStore } from "./ingest/store.js";
+import type { Store } from "./ingest/async-store.js";
+import type { MessageRow } from "./ingest/store.js";
 import type { SemanticSearchHandle } from "./semantic/handle.js";
 
 // Shared hybrid (lexical + semantic) message search, consumed by both the CLI
@@ -50,14 +51,14 @@ function shape(
 }
 
 export async function hybridSearch(
-  store: MessageStore,
+  store: Store,
   semantic: SemanticSearchHandle,
   query: string,
   limit: number,
 ): Promise<SearchResult> {
   // Over-fetch lexical so fusion has a real pool to rank; cap the returned set
   // at `limit`.
-  const lexicalHits = store.searchLexical(query, Math.max(limit * 3, limit));
+  const lexicalHits = await store.searchLexical(query, Math.max(limit * 3, limit));
   const rowById = new Map<string, MessageRow>();
   const lexicalIds: string[] = [];
   for (const hit of lexicalHits) {
@@ -80,7 +81,7 @@ export async function hybridSearch(
     // Resolve any semantic-only ids the lexical pass didn't surface.
     const missing = semanticIds.filter((id) => !rowById.has(id));
     if (missing.length > 0) {
-      for (const [id, row] of store.getByIds(missing)) rowById.set(id, row);
+      for (const [id, row] of await store.getByIds(missing)) rowById.set(id, row);
     }
   }
 

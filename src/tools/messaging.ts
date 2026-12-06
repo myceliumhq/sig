@@ -1,8 +1,8 @@
 import { type Static, Type } from "typebox";
 import { type AnyAgentTool, toToolResult } from "../agent-tool.js";
 import { isE164 } from "../e164.js";
+import type { Store } from "../ingest/async-store.js";
 import { outgoingAttachmentRows, outgoingRowFromLocalSend } from "../ingest/parse.js";
-import type { MessageStore } from "../ingest/store.js";
 import { createSendRateLimiter } from "../send-rate-limit.js";
 import type { SendTarget, SignalClient } from "../signal-client.js";
 
@@ -80,7 +80,7 @@ const sendMessageParams = Type.Object({
 // appear in `signal_list_messages`/search/history -- live-verified against a
 // real account. Recorded only after the RPC confirms delivery and returns the
 // real sent-message timestamp.
-export function createSendMessageTool(client: SignalClient, store: MessageStore): AnyAgentTool {
+export function createSendMessageTool(client: SignalClient, store: Store): AnyAgentTool {
   return {
     name: "signal_send_message",
     label: "Send a Signal message",
@@ -107,7 +107,7 @@ export function createSendMessageTool(client: SignalClient, store: MessageStore)
         // has direct access, same idea as sig-server looking up an
         // attachment's local path by id.
         const quotedSource = "groupId" in target ? `group:${target.groupId}` : quoteAuthor;
-        const quoted = store.getMessage(quotedSource, params.reply_to_ts);
+        const quoted = await store.getMessage(quotedSource, params.reply_to_ts);
         quote = { timestamp: params.reply_to_ts, author: quoteAuthor, message: quoted?.body };
       }
 
@@ -116,7 +116,7 @@ export function createSendMessageTool(client: SignalClient, store: MessageStore)
       const ts = result.timestamp ?? null;
       if (ts !== null) {
         const source = "groupId" in target ? `group:${target.groupId}` : target.recipient;
-        store.insert(
+        await store.insert(
           outgoingRowFromLocalSend({
             recipient: "groupId" in target ? undefined : target.recipient,
             groupId: "groupId" in target ? target.groupId : undefined,
@@ -126,7 +126,7 @@ export function createSendMessageTool(client: SignalClient, store: MessageStore)
           }),
         );
         for (const row of outgoingAttachmentRows({ source, ts, paths: attachments })) {
-          store.insertAttachment(row);
+          await store.insertAttachment(row);
         }
       }
       return toToolResult({

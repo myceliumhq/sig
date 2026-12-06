@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { SourceAdapter } from "@myceliumhq/index";
-import type { MessageStore } from "../ingest/store.js";
+import type { Store } from "../ingest/async-store.js";
 
 function hashContent(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -20,7 +20,18 @@ const PAGE_SIZE = 500;
 // re-ingest as the same row), so listChanged is purely append-driven and
 // keyed on the ts watermark; contentHash still lets @myceliumhq/index dedup
 // re-indexing the same row after a resumption.
-export function createSignalSourceAdapter(store: MessageStore): SourceAdapter<string> {
+export function createSignalSourceAdapter(
+  store: Store | (() => Promise<Store>),
+): SourceAdapter<string> {
+  let opening: Promise<Store> | undefined;
+  const getStore = () => {
+    if (typeof store !== "function") return Promise.resolve(store);
+    opening ??= store().catch((error: unknown) => {
+      opening = undefined;
+      throw error;
+    });
+    return opening;
+  };
   return {
     name: "signal",
 
@@ -32,7 +43,7 @@ export function createSignalSourceAdapter(store: MessageStore): SourceAdapter<st
       let sinceMs = since ? Date.parse(since) : Number.NaN;
       if (!Number.isFinite(sinceMs)) sinceMs = 0;
       while (true) {
-        const rows = store.changedForIndex(sinceMs, PAGE_SIZE);
+        const rows = await (await getStore()).changedForIndex(sinceMs, PAGE_SIZE);
         if (rows.length === 0) return;
         for (const row of rows) {
           yield {
@@ -51,13 +62,13 @@ export function createSignalSourceAdapter(store: MessageStore): SourceAdapter<st
     // keeps reconcile() a supported no-op rather than an unsupported skip, and
     // it's cheap (ids only, no bodies).
     async *listAllIds() {
-      for (const id of store.allIndexableIds()) {
+      for (const id of await (await getStore()).allIndexableIds()) {
         yield id;
       }
     },
 
     async fetchContent(id) {
-      return store.bodyForId(id);
+      return (await getStore()).bodyForId(id);
     },
   };
 }

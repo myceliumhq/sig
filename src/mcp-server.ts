@@ -7,7 +7,8 @@ import {
   serveStdio,
 } from "@myceliumhq/mcp";
 import type { AnyAgentTool } from "./agent-tool.js";
-import { MessageStore } from "./ingest/store.js";
+import type { Store } from "./ingest/async-store.js";
+import { createStore } from "./ingest/create-store.js";
 import { isLoopbackHost, readStandaloneConfig, readTransportConfig } from "./mcp-server-config.js";
 import { resolveDbPath, resolveSocketPath } from "./paths.js";
 import { createSemanticSearchCore, type Logger } from "./semantic/handle.js";
@@ -49,7 +50,7 @@ function packageVersion(): string {
 // every name here must be classified as read-only or write, and vice versa.
 export function createAllTools(deps: {
   client: ReturnType<typeof createSignalClient>;
-  store: MessageStore;
+  store: Store;
   semantic: ReturnType<typeof createSemanticSearchCore>;
   account: string;
   readOnly: boolean;
@@ -74,7 +75,7 @@ async function main(): Promise<void> {
   // The MCP server is read-side + command-side only: it reads the SQLite store
   // the `sig daemon` process writes, and issues JSON-RPC to that daemon's
   // socket for sends. It never runs the receiver itself.
-  const store = new MessageStore(resolveDbPath());
+  const store = await createStore(resolveDbPath());
   const client = createSignalClient({
     socketPath: resolveSocketPath(),
     account: config.account,
@@ -133,7 +134,7 @@ async function main(): Promise<void> {
     logger.info?.(`received ${signal}, shutting down`);
     await semantic.dispose();
     await httpHandle?.close();
-    store.close();
+    await store.close();
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));

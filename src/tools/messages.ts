@@ -1,6 +1,6 @@
 import { type Static, Type } from "typebox";
 import { type AnyAgentTool, toToolResult } from "../agent-tool.js";
-import type { MessageStore } from "../ingest/store.js";
+import type { Store } from "../ingest/async-store.js";
 import { MAX_CONVERSATIONS_LIMIT, MAX_MESSAGES_LIMIT, MAX_SEARCH_LIMIT } from "../limits.js";
 import { hybridSearch } from "../search-core.js";
 import type { SemanticSearchHandle } from "../semantic/handle.js";
@@ -23,7 +23,7 @@ const listConversationsParams = Type.Object({
   ),
 });
 
-export function createListConversationsTool(store: MessageStore): AnyAgentTool {
+export function createListConversationsTool(store: Store): AnyAgentTool {
   return {
     name: "signal_list_conversations",
     label: "List recent Signal conversations",
@@ -34,7 +34,7 @@ export function createListConversationsTool(store: MessageStore): AnyAgentTool {
     parameters: listConversationsParams,
     execute: async (_id, params: Static<typeof listConversationsParams>) => {
       const limit = params.limit ?? DEFAULT_LIMIT;
-      const conversations = store.recentConversations(limit).map((c) => ({
+      const conversations = (await store.recentConversations(limit)).map((c) => ({
         source: c.source,
         group_id: c.groupId,
         last_ts: c.lastTs,
@@ -65,7 +65,7 @@ const listMessagesParams = Type.Object({
   ),
 });
 
-export function createListMessagesTool(store: MessageStore): AnyAgentTool {
+export function createListMessagesTool(store: Store): AnyAgentTool {
   return {
     name: "signal_list_messages",
     label: "Read stored Signal messages",
@@ -76,19 +76,19 @@ export function createListMessagesTool(store: MessageStore): AnyAgentTool {
     parameters: listMessagesParams,
     execute: async (_id, params: Static<typeof listMessagesParams>) => {
       const limit = params.limit ?? DEFAULT_LIMIT;
-      const rows = store
-        .messages({ sender: params.sender, groupId: params.group_id, limit })
-        .map((m) => ({
-          source: m.source,
-          ts: m.ts,
-          time: new Date(m.ts).toISOString(),
-          direction: m.direction,
-          sender: m.sender,
-          sender_name: m.senderName,
-          group_id: m.groupId,
-          body: m.body,
-          attachments: m.attachments,
-        }));
+      const rows = (
+        await store.messages({ sender: params.sender, groupId: params.group_id, limit })
+      ).map((m) => ({
+        source: m.source,
+        ts: m.ts,
+        time: new Date(m.ts).toISOString(),
+        direction: m.direction,
+        sender: m.sender,
+        sender_name: m.senderName,
+        group_id: m.groupId,
+        body: m.body,
+        attachments: m.attachments,
+      }));
       return toToolResult({ count: rows.length, messages: rows });
     },
   };
@@ -110,7 +110,7 @@ const listAttachmentsParams = Type.Object({
 // filesystem, and returning one would leak server-local layout. Fetch actual
 // bytes via signal_send_message... no -- via the CLI's `save-attachment`
 // command / sig-server's GET /v1/attachments/:id/content instead.
-export function createListAttachmentsTool(store: MessageStore): AnyAgentTool {
+export function createListAttachmentsTool(store: Store): AnyAgentTool {
   return {
     name: "signal_list_attachments",
     label: "List attachments on a Signal message",
@@ -120,16 +120,16 @@ export function createListAttachmentsTool(store: MessageStore): AnyAgentTool {
       "aren't fetchable through this tool.",
     parameters: listAttachmentsParams,
     execute: async (_id, params: Static<typeof listAttachmentsParams>) => {
-      const rows = store
-        .attachmentsForTs(params.ts, { sender: params.sender, groupId: params.group_id })
-        .map((a) => ({
-          id: a.id,
-          source: a.source,
-          ts: a.ts,
-          file_name: a.fileName,
-          content_type: a.contentType,
-          size: a.size,
-        }));
+      const rows = (
+        await store.attachmentsForTs(params.ts, { sender: params.sender, groupId: params.group_id })
+      ).map((a) => ({
+        id: a.id,
+        source: a.source,
+        ts: a.ts,
+        file_name: a.fileName,
+        content_type: a.contentType,
+        size: a.size,
+      }));
       return toToolResult({ count: rows.length, attachments: rows });
     },
   };
@@ -147,7 +147,7 @@ const searchMessagesParams = Type.Object({
 });
 
 export function createSearchMessagesTool(
-  store: MessageStore,
+  store: Store,
   semantic: SemanticSearchHandle,
 ): AnyAgentTool {
   return {

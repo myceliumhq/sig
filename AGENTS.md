@@ -23,7 +23,7 @@ the core subsystem here. The design is deliberate:
   at once: exposes a JSON-RPC command interface over a Unix socket, and prints every received
   envelope to its **stdout** in real time as a `{"method":"receive","params":{"envelope":...}}`
   notification.
-- `sig daemon` (`src/ingest/daemon.ts`) spawns that process, tails its stdout into SQLite, and
+- `sig daemon` (`src/ingest/daemon.ts`) spawns that process, tails its stdout into the configured message store, and
   auto-restarts it with backoff. Because sig owns the process, it is **always the sole receiver**.
   This sidesteps a real bug that killed an earlier prototype: signal-cli allows only one active
   receiver per account, and an *external* long-poller that timed out left the server-side receiver
@@ -31,7 +31,7 @@ the core subsystem here. The design is deliberate:
   long-poll/abort mechanism at all — messages arrive on stdout as they happen, and anything missed
   while the daemon is down is held server-side and delivered on the next start (verified live).
 - Everything else — the standalone MCP server, `sig-server`, the semanticd adapter — just **reads
-  the SQLite store** the daemon wrote, and (for sends) issues JSON-RPC to the **same** daemon
+  the message store** the daemon wrote, and (for sends) issues JSON-RPC to the **same** daemon
   socket via `src/signal-client.ts`. Nothing else ever becomes a second receiver.
 - The `sig` CLI itself no longer touches the store/socket directly except for `sig daemon`: every
   other command is a thin HTTP client (`src/cli/client.ts`) against `sig-server`
@@ -74,7 +74,10 @@ for exactly that reason — see `src/paths.ts`.
   `SIGNAL_MAX_STORED` every 100 inserts, along with orphaned attachment rows; every read query
   excludes `deleted_at IS NOT NULL` rows by default). New columns land via an additive
   `ALTER TABLE` migration guarded by a `PRAGMA table_info` check in the constructor -- there is a
-  real deployed production DB, so schema changes must never be destructive.
+  real deployed production DB, so schema changes must never be destructive. `async-store.ts`
+  defines the async contract, `postgres-store.ts` implements the PostgreSQL backend selected by
+  `SIGNAL_POSTGRES_URL`, and `create-store.ts` selects the backend. `sig-migrate-postgres` copies
+  a stopped SQLite store into an empty PostgreSQL store transactionally; attachment bytes stay on disk.
 - `src/send-rate-limit.ts` — a per-process, in-memory 5-second warn-not-block guard shared by
   `createSendMessageTool`/`createSendReactionTool` (`src/tools/messaging.ts`): a send or reaction
   within 5s of the previous one gets a `warning` field in the tool/HTTP result rather than being
@@ -91,7 +94,7 @@ for exactly that reason — see `src/paths.ts`.
 - `src/semantic/` — `handle.ts` is a thin client of a deployed `sig-semanticd` sidecar (via
   `@myceliumhq/semanticd`'s `createSemanticdClient`), not a local index. `source-adapter.ts` is the
   Signal-specific piece the sidecar syncs — and unusually it reads straight from the **local**
-  SQLite store (sig already holds authoritative state), not from a remote API. Consumed via
+  message store (sig already holds authoritative state), not from a remote API. Consumed via
   `semantic-adapter.ts`/`semanticd-bin.ts`.
 - `src/mcp-server.ts` — standalone MCP server entrypoint on `@myceliumhq/mcp` (stdio/HTTP),
   configured via env vars; `createAllTools` is the complete tool list, importable by tests without

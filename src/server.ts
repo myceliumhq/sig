@@ -4,7 +4,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import type { AnyAgentTool } from "./agent-tool.js";
-import { MessageStore } from "./ingest/store.js";
+import type { Store } from "./ingest/async-store.js";
+import { createStore } from "./ingest/create-store.js";
 import { MAX_CONVERSATIONS_LIMIT, MAX_MESSAGES_LIMIT, MAX_SEARCH_LIMIT } from "./limits.js";
 import { readSemanticSearchConfig, requireEnv } from "./mcp-server-config.js";
 import { resolveAttachmentsDir, resolveDbPath, resolveSocketPath } from "./paths.js";
@@ -134,7 +135,7 @@ async function readRequestBuffer(req: IncomingMessage): Promise<Buffer> {
 }
 
 type Deps = {
-  store: MessageStore;
+  store: Store;
   tools: {
     contacts: AnyAgentTool;
     groups: AnyAgentTool;
@@ -157,8 +158,12 @@ function requireAuth(req: IncomingMessage, config: ServerConfig): boolean {
   return match[1] === config.token;
 }
 
-function streamAttachmentContent(res: ServerResponse, store: MessageStore, id: string): void {
-  const row = store.getAttachmentById(id);
+async function streamAttachmentContent(
+  res: ServerResponse,
+  store: Store,
+  id: string,
+): Promise<void> {
+  const row = await store.getAttachmentById(id);
   if (!row || !existsSync(row.localPath)) {
     sendJson(res, 404, { error: `attachment not found: ${id}` });
     return;
@@ -333,7 +338,7 @@ async function route(req: IncomingMessage, res: ServerResponse, deps: Deps): Pro
   }
 
   if (method === "GET" && attachmentContentMatch) {
-    streamAttachmentContent(
+    await streamAttachmentContent(
       res,
       deps.store,
       decodeURIComponent(attachmentContentMatch[1] as string),
@@ -376,7 +381,7 @@ async function main(): Promise<void> {
   const account = requireEnv(process.env, "SIGNAL_ACCOUNT");
   const semanticSearchConfig = readSemanticSearchConfig(process.env);
 
-  const store = new MessageStore(resolveDbPath());
+  const store = await createStore(resolveDbPath());
   const client = createSignalClient({ socketPath: resolveSocketPath(), account });
   const semantic = createSemanticSearchCore({ config: semanticSearchConfig, logger });
 
@@ -427,7 +432,7 @@ async function main(): Promise<void> {
     logger.info?.(`received ${signal}, shutting down`);
     await semantic.dispose();
     await new Promise<void>((resolve) => server.close(() => resolve()));
-    store.close();
+    await store.close();
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));

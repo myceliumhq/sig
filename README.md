@@ -17,7 +17,7 @@ shell.
 
 Unlike a REST-backed CLI, `sig` supervises a `signal-cli` process itself. A long-running **ingestion
 daemon** (`sig daemon`) owns that process, receives every incoming message in real time, and writes
-it to a local SQLite store. Because sig owns the process it's always the sole receiver — no dropped
+it to a SQLite or PostgreSQL store. Because sig owns the process it's always the sole receiver — no dropped
 messages.
 
 The daemon has to run continuously on one host (a server, a homelab box — somewhere that's always
@@ -147,6 +147,7 @@ hang.
 | `SIGNAL_CLI_PATH` | no | Path to the `signal-cli` binary. Default: `signal-cli` on `PATH` |
 | `SIGNAL_SOCKET` | no | Unix socket the daemon exposes. Default: `$XDG_RUNTIME_DIR/sig/signal-cli.sock` (or a short `/tmp` path). **Keep it short** (AF_UNIX ~104-char limit) |
 | `SIGNAL_DB` | no | SQLite store path. Default: `$XDG_STATE_HOME/sig/messages.db` (or `~/.local/state/sig/messages.db`) |
+| `SIGNAL_POSTGRES_URL` | no | PostgreSQL connection URL; when set, use PostgreSQL instead of SQLite for message metadata. Set identically on the daemon, server, MCP server and semantic sidecar. |
 | `SIGNAL_MAX_STORED` | no | Storage growth cap: oldest rows beyond this count are pruned (batched every 100 inserts), along with any now-orphaned attachment rows. Default `100000` |
 | `SIGNAL_HEARTBEAT_PATH` | no | Where the daemon writes its `HEARTBEAT` activity-marker file (see below). Default: `<state dir>/HEARTBEAT` |
 
@@ -161,13 +162,36 @@ hang.
 daemon does, so they agree by default when co-located with it — override them together if you move
 either. See "Remote mode" below for `sig-server`'s own env vars.
 
+### PostgreSQL message storage
+
+SQLite remains the default. To use PostgreSQL, configure `SIGNAL_POSTGRES_URL` for every
+process that accesses the message store. Use a dedicated database or schema; sig creates its
+`messages` and `attachments` tables automatically. PostgreSQL does not store attachment bytes:
+their local paths must still be accessible on the hosts running the daemon and server. The daemon
+and server still need access to the same signal-cli Unix socket.
+
+To move an existing SQLite store, stop the daemon, server, MCP server and semantic sidecar first,
+back up the SQLite database and attachment files, then run:
+
+```bash
+export SIGNAL_DB=/path/to/messages.db
+export SIGNAL_POSTGRES_URL='postgresql://user:password@localhost/sig'
+npx --package @myceliumhq/sig sig-migrate-postgres
+```
+
+The migration copies all messages, deletion tombstones and attachment metadata in a transaction;
+it refuses a nonempty PostgreSQL store and leaves SQLite untouched. It does not copy attachment
+files. After verifying the result, restart all processes with the same PostgreSQL URL. Keep the
+SQLite backup until the migration is verified. Protect the URL as a credential. The message store
+is independent of the semantic sidecar's `SEMANTICD_POSTGRES_URL` setting.
+
 ## Semantic search
 
 `sig search` is lexical by default. Optional semantic search is a separate sidecar, `sig-semanticd`
 — this package's own binary, built on
 [`@myceliumhq/semanticd`](https://github.com/myceliumhq/semanticd) with this repo's adapter wired
-in. Unlike ppl/tri it indexes straight from sig's **local** message store (no remote API to reach),
-so point it at the same `SIGNAL_DB`:
+in. Unlike ppl/tri it indexes straight from sig's message store (no remote API to reach),
+so point it at the same `SIGNAL_DB` or configure the same `SIGNAL_POSTGRES_URL`:
 
 ```bash
 export SIGNAL_DB=/home/you/.local/state/sig/messages.db
@@ -198,7 +222,7 @@ not an empty list.
 
 The `sig` CLI is a thin HTTP client against `sig-server` (`src/server.ts`) — a plain
 bearer-token-gated JSON API, **not** MCP framing. `sig-server` runs co-located with `sig daemon`
-(same host, same signal-cli socket and SQLite store, exactly like the existing MCP server), and
+(same host and signal-cli socket, and the same configured message store as the MCP server), and
 that's what actually lets the CLI itself be driven from a different machine — a laptop over
 Tailscale/a reverse proxy, a CI runner, wherever — without that machine needing local access to the
 daemon's Unix socket or SQLite file. `sig daemon` is the one command that stays purely local: it
@@ -254,7 +278,7 @@ A `Dockerfile.server` builds `sig-server`'s image, modeled on the existing MCP s
 
 The read/send functionality also runs outside a shell entirely, as an ordinary MCP server (stdio or
 Streamable HTTP), via [`@myceliumhq/mcp`](https://github.com/myceliumhq/toolkit/tree/main/packages/mcp).
-It is read-side + command-side only: it reads the SQLite store the daemon writes and issues sends to
+It is read-side + command-side only: it reads the message store the daemon writes and issues sends to
 the daemon's socket — **the daemon still has to be running separately** for it to have any data.
 
 | Env var | Required | Notes |
@@ -284,7 +308,7 @@ Four images publish to `ghcr.io/myceliumhq/` on every release:
 |---|---|---|---|
 | `sig-daemon` | `Dockerfile.daemon` | `sig daemon` | Owns signal-cli as a child process (bundles signal-cli + a matching JRE). The only stateful, always-on piece -- everything else reads what it writes. **Must be deployed on the `linux/amd64` platform** signal-cli's bundled native `libsignal-client` lib targets. |
 | `sig-server` | `Dockerfile.server` | `sig-server` | Bearer-token-gated remote API the CLI talks to (see "Remote mode" above). Co-located with `sig-daemon` (same socket + store). |
-| `sig-semanticd` | `Dockerfile.semanticd` | `sig-semanticd` | Semantic search sidecar; reads the same SQLite store. |
+| `sig-semanticd` | `Dockerfile.semanticd` | `sig-semanticd` | Semantic search sidecar; reads the same message store. |
 | `sig-mcp` | `Dockerfile` | `sig-mcp-server` | Standalone MCP server, for hosts that want MCP instead of `sig-server`. |
 
 `sig-daemon`, `sig-server`, and `sig-semanticd` are meant to run together, sharing two volumes: signal-cli's own config/data dir (the linked-device keys -- **back this up like a secret**) and sig's state dir (`messages.db` + attachments). `sig-daemon` and `sig-server` additionally share a small volume for the Unix socket between them (its path must stay short -- AF_UNIX's ~104-byte limit, see `src/paths.ts`).
