@@ -62,7 +62,6 @@ export async function hybridSearch(
   const lexicalIds: string[] = [];
   for (const hit of lexicalHits) {
     lexicalIds.push(hit.id);
-    rowById.set(hit.id, hit.row);
   }
 
   const usedSemantic = semantic.available && query.length > 0;
@@ -77,17 +76,22 @@ export async function hybridSearch(
       semanticScoreById.set(m.messageId, m.score);
       if (m.snippet) snippetById.set(m.messageId, m.snippet);
     }
-    // Resolve any semantic-only ids the lexical pass didn't surface.
-    const missing = semanticIds.filter((id) => !rowById.has(id));
-    if (missing.length > 0) {
-      for (const [id, row] of store.getByIds(missing)) rowById.set(id, row);
-    }
   }
+
+  // Re-read every candidate after the sidecar request; it may have been deleted
+  // while that request was in flight, or its indexed snippet may be stale.
+  rowById.clear();
+  for (const [id, row] of store.getByIds([...new Set([...lexicalIds, ...semanticIds])])) {
+    if (row.kind === "message" && row.body !== "" && `${row.source}:${row.ts}` === id)
+      rowById.set(id, row);
+  }
+  semanticIds = semanticIds.filter((id) => rowById.has(id));
+  const liveLexicalIds = lexicalIds.filter((id) => rowById.has(id));
 
   const fused =
     usedSemantic && semanticIds.length > 0
-      ? reciprocalRankFusion([lexicalIds, semanticIds]).map((h) => h.id)
-      : lexicalIds;
+      ? reciprocalRankFusion([liveLexicalIds, semanticIds]).map((h) => h.id)
+      : liveLexicalIds;
 
   const finalIds = fused.filter((id) => rowById.has(id)).slice(0, limit);
   const truncated = fused.filter((id) => rowById.has(id)).length > finalIds.length;
@@ -100,6 +104,7 @@ export async function hybridSearch(
     const base = shape(row);
     const inLexical = lexicalSet.has(id);
     const inSemantic = semanticSet.has(id);
+    const snippet = snippetById.get(id);
     return {
       ...base,
       ...(usedSemantic
@@ -110,11 +115,11 @@ export async function hybridSearch(
                 ? "lexical"
                 : "semantic") as SearchRow["match_source"],
             ...(semanticScoreById.has(id) ? { semantic_score: semanticScoreById.get(id) } : {}),
-            ...(snippetById.has(id) ? { content_snippet: snippetById.get(id) } : {}),
+            ...(snippet && row.body.includes(snippet) ? { content_snippet: snippet } : {}),
           }
         : {}),
     };
   });
 
-  return { rows, truncated, usedSemantic, lexicalCount: lexicalIds.length };
+  return { rows, truncated, usedSemantic, lexicalCount: liveLexicalIds.length };
 }

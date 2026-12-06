@@ -175,6 +175,12 @@ export EMBEDDING_PROVIDER=local   # zero-API-key CPU model; or openai-compatible
 sig-semanticd   # or: npx -p @myceliumhq/sig sig-semanticd
 ```
 
+The unreleased durable prototype can be selected explicitly with
+`SIG_SEMANTICD_MODE=add-only`; it requires a compatible semanticd and index prototype and fails
+at startup with older semanticd versions. It retains deleted entries in the index, validates
+query hits against the current store, and retries unavailable items. This mode is experimental;
+do not mix it with legacy index writers or treat it as a deletion mechanism.
+
 The sidecar stores its index in SQLite by default. To use PostgreSQL instead, set
 `SEMANTICD_POSTGRES_URL` to a connection URL for a dedicated database or schema. PostgreSQL
 requires pgvector 0.5.0 or later and the `vector` extension enabled (`CREATE EXTENSION vector`).
