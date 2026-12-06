@@ -18,8 +18,8 @@ importers:
         specifier: ^0.1.0
         version: 0.1.0(supports-color@7.2.0)(zod@4.6.7)
       '@myceliumhq/semanticd':
-        specifier: ^2.0.0
-        version: 2.0.0(@types/node@26.6.6)(zod@4.6.7)
+        specifier: ^2.1.0
+        version: 2.1.0(@types/node@26.6.6)(zod@4.6.7)
       '@myceliumhq/toolkit':
         specifier: ^0.1.0
         version: 0.1.0
@@ -528,17 +528,14 @@ packages:
   '@myceliumhq/embed@1.0.0':
     resolution: {integrity: sha512-Qj6BeKbIYOOTc82fFKphOSNh7MgmrED2KyvtixEg7LENOpJaF9HDMInBgDtgpn0yWUlp7SxbdafPBGns34IciA==}
 
-  '@myceliumhq/index@2.0.0':
-    resolution: {integrity: sha512-kmhn2/51CkpcuN2bd/sMctIoAx71b254m0gQRLRHystCK/Js1bspnNKIa0cEJpGnneIR7b0VhhcwRdSk0+N0TQ==}
-
   '@myceliumhq/index@3.0.0':
     resolution: {integrity: sha512-Kr4jrocGkf8zUsUgcnINmtqHsqMaGqrABPoBQlhbtIAf/TO+ukttYkMjj7/YsY55Bkp0q0GmVYPcSi1iBR3+ZA==}
 
   '@myceliumhq/mcp@0.1.0':
     resolution: {integrity: sha512-oG/h+ukbyIqo0Sq01qBLbEDztJyPnAb1hmaytgj7UGHxebouezTU81lkZ6kou+BKhzHQ/s/tfTwEQKxnKFjAgQ==}
 
-  '@myceliumhq/semanticd@2.0.0':
-    resolution: {integrity: sha512-sLuvbWw+bs3LjvKjpohfmdLSKhfWW6FoGkemIpR3ErPCtAO8o3a88PHbmQ1QtmXaGxBUyNZDazU2XNhqgzWlsQ==}
+  '@myceliumhq/semanticd@2.1.0':
+    resolution: {integrity: sha512-My3PzW9cEf6JObkJf7zVgO1uzOgJsqUfK5xvZwqEi0KQMWrhbcki6FKfTuEM6HC6Rk2b/lpLoRmmo4DeBfkrfg==}
     engines: {node: ^20.0.0 || ^22.0.0 || >=24.0.0}
 
   '@myceliumhq/toolkit@0.1.0':
@@ -3121,16 +3118,6 @@ snapshots:
       - '@types/node'
       - zod
 
-  '@myceliumhq/index@2.0.0(@types/node@26.6.6)(zod@4.6.7)':
-    dependencies:
-      '@myceliumhq/embed': 1.0.0(@types/node@26.6.6)(zod@4.6.7)
-      pg: 8.23.1
-      sqlite-vec: 0.1.9
-    transitivePeerDependencies:
-      - '@types/node'
-      - pg-native
-      - zod
-
   '@myceliumhq/index@3.0.0(@types/node@26.6.6)(zod@4.6.7)':
     dependencies:
       '@myceliumhq/embed': 1.0.0(@types/node@26.6.6)(zod@4.6.7)
@@ -3149,10 +3136,10 @@ snapshots:
       - supports-color
       - zod
 
-  '@myceliumhq/semanticd@2.0.0(@types/node@26.6.6)(zod@4.6.7)':
+  '@myceliumhq/semanticd@2.1.0(@types/node@26.6.6)(zod@4.6.7)':
     dependencies:
       '@myceliumhq/embed': 0.1.0(@types/node@26.6.6)(zod@4.6.7)
-      '@myceliumhq/index': 2.0.0(@types/node@26.6.6)(zod@4.6.7)
+      '@myceliumhq/index': 3.0.0(@types/node@26.6.6)(zod@4.6.7)
     transitivePeerDependencies:
       - '@types/node'
       - pg-native

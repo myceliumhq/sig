@@ -53,7 +53,7 @@
   "dependencies": {
     "@myceliumhq/index": "^3.0.0",
     "@myceliumhq/mcp": "^0.1.0",
-    "@myceliumhq/semanticd": "^2.0.0",
+    "@myceliumhq/semanticd": "^2.1.0",
     "@myceliumhq/toolkit": "^0.1.0",
     "typebox": "^1.4.6"
   },
