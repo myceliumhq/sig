@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { migrateToPostgres } from "../migrate-postgres.js";
@@ -52,7 +53,9 @@ describe.skipIf(!url)("PostgreSQL store", () => {
   it("migrates messages, tombstones and attachments without overwriting existing data", async () => {
     const sqlite = new MessageStore(dbPath);
     sqlite.insert(row);
+    sqlite.insert({ ...row, ts: 1500 });
     sqlite.insert({ ...row, ts: 2000, body: "deleted" });
+    sqlite.insert({ ...row, ts: 2500 });
     sqlite.markDeleted(row.source, 2000, 3000);
     sqlite.insertAttachment({
       id: "a",
@@ -64,11 +67,21 @@ describe.skipIf(!url)("PostgreSQL store", () => {
       localPath: "/tmp/a",
     });
     sqlite.close();
+    const raw = new DatabaseSync(dbPath);
+    raw.prepare("DELETE FROM messages WHERE ts IN (?, ?)").run(1500, 2500);
+    raw.close();
     await migrateToPostgres(dbPath, testUrl);
     expect(await store.count()).toBe(2);
     expect(await store.getMessage(row.source, 2000)).toBeNull();
     expect(await store.getAttachmentById("a")).toMatchObject({ localPath: "/tmp/a", size: 12 });
     expect(await store.insert(row)).toBe(false);
+    expect(await store.indexableAfterRowId(0, 10)).toEqual([{ cursor: 1, id: "+123:1000" }]);
+    const migratedId = await admin.query(`SELECT id FROM "${schema}".messages WHERE ts=2000`);
+    expect(Number(migratedId.rows[0].id)).toBe(3);
+    await store.insert({ ...row, ts: 4000 });
+    const nextId = await admin.query(`SELECT id FROM "${schema}".messages WHERE ts=4000`);
+    expect(Number(nextId.rows[0].id)).toBeGreaterThan(4);
+    await store.markDeleted(row.source, 4000, 5000);
     await expect(migrateToPostgres(dbPath, testUrl)).rejects.toThrow("not empty");
   });
 
@@ -82,7 +95,14 @@ describe.skipIf(!url)("PostgreSQL store", () => {
     });
     expect(await store.allIndexableIds()).toEqual(["+123:1000"]);
     expect(await store.bodyForId("+123:1000")).toBe("hello 100%");
+    expect(await store.indexableMessage("+123:1000")).toEqual({ body: "hello 100%", ts: 1000 });
+    expect(await store.indexableMessage("+123:2000")).toBeUndefined();
     expect((await store.changedForIndex(0, 10))[0]?.ts).toBe(1000);
+    await store.insert({ ...row, source: "+124" });
+    expect((await store.changedForIndex(1000, 10, "+123")).map((item) => item.source)).toEqual([
+      "+124",
+    ]);
+    await store.markDeleted("+124", 1000, 4000);
     expect((await store.getByIds(["+123:1000"])).size).toBe(1);
     expect(await store.markDeleted(row.source, 1000, 4000)).toBe(true);
     expect(await store.messages({ limit: 10 })).toEqual([]);

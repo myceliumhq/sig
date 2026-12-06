@@ -6,6 +6,7 @@ import {
   type ConversationSummary,
   type MessageFilter,
   type MessageRow,
+  parseIndexMessageId,
   parseMessageId,
 } from "./store.js";
 
@@ -211,18 +212,47 @@ export class PostgresStore implements AsyncMessageStore {
     );
   }
 
+  async indexableAfterRowId(
+    after: number,
+    limit: number,
+  ): Promise<{ cursor: number; id: string }[]> {
+    const rows = (
+      await this.pool.query<{ id: number; source: string; ts: number }>(
+        `SELECT id,source,ts FROM messages WHERE id > $1 AND kind='message'
+       AND deleted_at IS NULL AND body != '' ORDER BY id LIMIT $2`,
+        [after, limit],
+      )
+    ).rows;
+    return rows.map((row) => ({ cursor: row.id, id: `${row.source}:${row.ts}` }));
+  }
+
+  async indexableMessage(id: string): Promise<{ body: string; ts: number } | undefined> {
+    const parsed = parseIndexMessageId(id);
+    if (!parsed) return undefined;
+    return (
+      await this.pool.query<{ body: string; ts: number }>(
+        `SELECT body,ts FROM messages WHERE source=$1 AND ts=$2 AND kind='message'
+       AND deleted_at IS NULL AND body != ''`,
+        [parsed.source, parsed.ts],
+      )
+    ).rows[0];
+  }
+
   async changedForIndex(
     sinceMs: number,
     limit: number,
-  ): Promise<{ id: string; body: string; ts: number }[]> {
+    afterSource: string | null = null,
+  ): Promise<{ id: string; source: string; body: string; ts: number }[]> {
     const rows = (
       await this.pool.query<{ source: string; ts: number; body: string }>(
         `SELECT source,ts,body FROM messages
-      WHERE kind='message' AND deleted_at IS NULL AND body != '' AND ts > $1 ORDER BY ts ASC LIMIT $2`,
-        [sinceMs, limit],
+      WHERE kind='message' AND deleted_at IS NULL AND body != ''
+      AND (ts > $1 OR (ts = $1 AND ($2::text IS NULL OR source > $2)))
+      ORDER BY ts ASC, source ASC LIMIT $3`,
+        [sinceMs, afterSource, limit],
       )
     ).rows;
-    return rows.map((row) => ({ id: `${row.source}:${row.ts}`, body: row.body, ts: row.ts }));
+    return rows.map((row) => ({ id: `${row.source}:${row.ts}`, ...row }));
   }
 
   async allIndexableIds(): Promise<string[]> {

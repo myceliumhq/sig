@@ -19,10 +19,13 @@ export interface AsyncMessageStore {
   searchLexical(query: string, limit: number): Promise<{ id: string; row: MessageRow }[]>;
   getByIds(ids: string[]): Promise<Map<string, MessageRow>>;
   getMessage(source: string, ts: number): Promise<MessageRow | null>;
+  indexableAfterRowId(after: number, limit: number): Promise<{ cursor: number; id: string }[]>;
+  indexableMessage(id: string): Promise<{ body: string; ts: number } | undefined>;
   changedForIndex(
     sinceMs: number,
     limit: number,
-  ): Promise<{ id: string; body: string; ts: number }[]>;
+    afterSource?: string | null,
+  ): Promise<{ id: string; source: string; body: string; ts: number }[]>;
   allIndexableIds(): Promise<string[]>;
   bodyForId(id: string): Promise<string>;
   close(): Promise<void>;
@@ -73,8 +76,14 @@ export function asyncSqliteStore(store: MessageStore): AsyncMessageStore {
     async getMessage(source, ts) {
       return store.getMessage(source, ts);
     },
-    async changedForIndex(sinceMs, limit) {
-      return store.changedForIndex(sinceMs, limit);
+    async indexableAfterRowId(after, limit) {
+      return store.indexableAfterRowId(after, limit);
+    },
+    async indexableMessage(id) {
+      return store.indexableMessage(id);
+    },
+    async changedForIndex(sinceMs, limit, afterSource) {
+      return store.changedForIndex(sinceMs, limit, afterSource);
     },
     async allIndexableIds() {
       return store.allIndexableIds();

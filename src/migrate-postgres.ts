@@ -34,12 +34,12 @@ export async function migrateToPostgres(dbPath: string, url: string): Promise<vo
           : "NULL AS deleted_at";
         for (const row of sqlite
           .prepare(
-            `SELECT source,ts,kind,direction,sender,sender_name,group_id,body,attachments,payload,received_at,${deleted} FROM messages ORDER BY id`,
+            `SELECT id,source,ts,kind,direction,sender,sender_name,group_id,body,attachments,payload,received_at,${deleted} FROM messages ORDER BY id`,
           )
           .iterate()) {
           await client.query(
-            `INSERT INTO messages (source,ts,kind,direction,sender,sender_name,group_id,body,attachments,payload,received_at,deleted_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+            `INSERT INTO messages (id,source,ts,kind,direction,sender,sender_name,group_id,body,attachments,payload,received_at,deleted_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
             Object.values(row),
           );
         }
@@ -54,6 +54,16 @@ export async function migrateToPostgres(dbPath: string, url: string): Promise<vo
             Object.values(row),
           );
         }
+        const sequence = sqlite
+          .prepare("SELECT seq FROM sqlite_sequence WHERE name = 'messages'")
+          .get();
+        const lastId = Number(sequence?.seq ?? 0);
+        await client.query(
+          `SELECT setval(pg_get_serial_sequence('messages', 'id'),
+          GREATEST($1::bigint, COALESCE(MAX(id), 0), 1),
+          GREATEST($1::bigint, COALESCE(MAX(id), 0)) > 0) FROM messages`,
+          [lastId],
+        );
         await client.query("COMMIT");
         sqlite.exec("COMMIT");
       } catch (error) {

@@ -384,20 +384,49 @@ export class MessageStore {
 
   // --- Semantic source-adapter support ---
 
-  // Indexable messages changed since `sinceMs` (exclusive), ascending by ts so
-  // @myceliumhq/index's watermark (set to the last item of each page) advances
-  // monotonically. Only non-empty real messages are indexable.
-  changedForIndex(sinceMs: number, limit: number): { id: string; body: string; ts: number }[] {
+  indexableAfterRowId(after: number, limit: number): { cursor: number; id: string }[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, source, ts FROM messages
+       WHERE id > ? AND kind = 'message' AND deleted_at IS NULL AND body != ''
+       ORDER BY id LIMIT ?`,
+      )
+      .all(after, limit) as unknown as { id: number; source: string; ts: number }[];
+    return rows.map((row) => ({ cursor: row.id, id: `${row.source}:${row.ts}` }));
+  }
+
+  indexableMessage(id: string): { body: string; ts: number } | undefined {
+    const parsed = parseIndexMessageId(id);
+    if (!parsed) return undefined;
+    return this.db
+      .prepare(
+        `SELECT body, ts FROM messages WHERE source = ? AND ts = ?
+       AND kind = 'message' AND deleted_at IS NULL AND body != ''`,
+      )
+      .get(parsed.source, parsed.ts) as { body: string; ts: number } | undefined;
+  }
+
+  // The source tie-breaker keeps pages complete when multiple messages share a timestamp.
+  changedForIndex(
+    sinceMs: number,
+    limit: number,
+    afterSource: string | null = null,
+  ): { id: string; source: string; body: string; ts: number }[] {
     const rows = this.db
       .prepare(
         `SELECT source, ts, body
            FROM messages
-          WHERE kind = 'message' AND deleted_at IS NULL AND body != '' AND ts > ?
-          ORDER BY ts ASC
+          WHERE kind = 'message' AND deleted_at IS NULL AND body != ''
+            AND (ts > ? OR (ts = ? AND (? IS NULL OR source > ?)))
+          ORDER BY ts ASC, source ASC
           LIMIT ?`,
       )
-      .all(sinceMs, limit) as unknown as { source: string; ts: number; body: string }[];
-    return rows.map((r) => ({ id: `${r.source}:${r.ts}`, body: r.body, ts: r.ts }));
+      .all(sinceMs, sinceMs, afterSource, afterSource, limit) as unknown as {
+      source: string;
+      ts: number;
+      body: string;
+    }[];
+    return rows.map((r) => ({ id: `${r.source}:${r.ts}`, ...r }));
   }
 
   allIndexableIds(): string[] {
@@ -425,6 +454,15 @@ export class MessageStore {
   }
 }
 
+export function parseIndexMessageId(id: string): { source: string; ts: number } | undefined {
+  if (typeof id !== "string") return undefined;
+  const separator = id.lastIndexOf(":");
+  if (separator < 0) return undefined;
+  const source = id.slice(0, separator);
+  const ts = Number(id.slice(separator + 1));
+  return Number.isSafeInteger(ts) && `${source}:${ts}` === id ? { source, ts } : undefined;
+}
+
 // Message ids are `source:ts`. `source` (a phone number, a uuid, or
 // "group:<id>") can itself contain ":", so split on the LAST colon -- the ts
 // suffix is always a bare integer.
@@ -433,6 +471,6 @@ export function parseMessageId(id: string): { source: string; ts: number } | nul
   if (idx === -1) return null;
   const source = id.slice(0, idx);
   const ts = Number(id.slice(idx + 1));
-  if (!Number.isFinite(ts) || source === "") return null;
+  if (!Number.isFinite(ts)) return null;
   return { source, ts };
 }
