@@ -11,9 +11,10 @@ import {
   resolveSignalCliPath,
   resolveSocketPath,
 } from "../paths.js";
+import type { Store } from "./async-store.js";
+import { createStore } from "./create-store.js";
 import type { AttachmentRow, Attachment as ParsedAttachment, StoredRow } from "./parse.js";
 import { parseLine, toRemoteDelete, toStoredRow } from "./parse.js";
-import { MessageStore } from "./store.js";
 
 // The ingestion supervisor. This is the core new subsystem versus ppl/tri: sig
 // OWNS the signal-cli process rather than talking to an already-running
@@ -128,7 +129,7 @@ function buildArgs(config: DaemonConfig): string[] {
 export interface RunDaemonOptions {
   logger?: DaemonLogger;
   // Test seam: injectable store. Defaults to the real SQLite store.
-  store?: MessageStore;
+  store?: Store;
   // Resolves when the supervisor should stop (e.g. wired to SIGINT/SIGTERM).
   signal?: AbortSignal;
 }
@@ -140,12 +141,12 @@ export async function runIngestionDaemon(
   options: RunDaemonOptions = {},
 ): Promise<void> {
   const logger = options.logger ?? stderrDaemonLogger();
-  const store = options.store ?? new MessageStore(config.dbPath);
+  const store = options.store ?? (await createStore(config.dbPath));
   let backoff = BACKOFF_MIN_MS;
   const heartbeat = createHeartbeat(config.heartbeatPath);
 
   logger.info(
-    `store ${config.dbPath} (${store.count()} rows, cap ${store.maxStoredCap} -- see SIGNAL_MAX_STORED), ` +
+    `store ${process.env.SIGNAL_POSTGRES_URL ? "PostgreSQL" : config.dbPath} (${await store.count()} rows, cap ${store.maxStoredCap} -- see SIGNAL_MAX_STORED), ` +
       `socket ${config.socketPath}, account ${config.account}, heartbeat ${config.heartbeatPath}`,
   );
 
@@ -169,14 +170,14 @@ export async function runIngestionDaemon(
 
   heartbeat.stop();
   logger.info("shutdown requested; stopping supervisor");
-  if (!options.store) store.close();
+  if (!options.store) await store.close();
 }
 
 // One spawn+tail lifecycle. Resolves when the child exits (for any reason);
 // the caller decides whether to restart.
 function runOnce(
   config: DaemonConfig,
-  store: MessageStore,
+  store: Store,
   logger: DaemonLogger,
   signal: AbortSignal | undefined,
   heartbeat: { touch: (force?: boolean) => void; stop: () => void },
@@ -209,46 +210,60 @@ function runOnce(
   }
 
   const rl = createInterface({ input: child.stdout });
+  let pending = Promise.resolve();
+  let queued = 0;
   rl.on("line", (line) => {
-    const notification = parseLine(line);
-    if (!notification) return;
-    // Activity marker only (see createHeartbeat's doc comment) -- touch on
-    // every real stdout line signal-cli emits, throttled internally to at
-    // most once/minute.
-    heartbeat.touch();
+    queued += 1;
+    child.stdout?.pause();
+    pending = pending
+      .then(async () => {
+        const notification = parseLine(line);
+        if (!notification) return;
+        // Activity marker only (see createHeartbeat's doc comment) -- touch on
+        // every real stdout line signal-cli emits, throttled internally to at
+        // most once/minute.
+        heartbeat.touch();
 
-    // Remote-delete ("delete for everyone") events are handled as a
-    // tombstone UPDATE, not an insert -- checked first so toStoredRow never
-    // sees (and misclassifies) this notification shape at all.
-    const remoteDelete = toRemoteDelete(notification);
-    if (remoteDelete) {
-      try {
-        const affected = store.markDeleted(
-          remoteDelete.source,
-          remoteDelete.ts,
-          remoteDelete.deletedAt,
-        );
-        logger.info(
-          `remote delete for ${remoteDelete.source}:${remoteDelete.ts}` +
-            (affected ? "" : " (original message not found locally -- no-op)"),
-        );
-      } catch (err) {
-        logger.error(`failed to mark deleted: ${describe(err)}`);
-      }
-      return;
-    }
+        // Remote-delete ("delete for everyone") events are handled as a
+        // tombstone UPDATE, not an insert -- checked first so toStoredRow never
+        // sees (and misclassifies) this notification shape at all.
+        const remoteDelete = toRemoteDelete(notification);
+        if (remoteDelete) {
+          try {
+            const affected = await store.markDeleted(
+              remoteDelete.source,
+              remoteDelete.ts,
+              remoteDelete.deletedAt,
+            );
+            logger.info(
+              `remote delete for ${remoteDelete.source}:${remoteDelete.ts}` +
+                (affected ? "" : " (original message not found locally -- no-op)"),
+            );
+          } catch (err) {
+            logger.error(`failed to mark deleted: ${describe(err)}`);
+          }
+          return;
+        }
 
-    const row = toStoredRow(notification);
-    if (!row) return;
-    seen += 1;
-    try {
-      if (store.insert(row)) inserted += 1;
-      if (row.rawAttachments.length > 0) {
-        ingestAttachments(row, config, store, logger);
-      }
-    } catch (err) {
-      logger.error(`failed to persist envelope: ${describe(err)}`);
-    }
+        const row = toStoredRow(notification);
+        if (!row) return;
+        seen += 1;
+        try {
+          if (await store.insert(row)) inserted += 1;
+          if (row.rawAttachments.length > 0) {
+            await ingestAttachments(row, config, store, logger);
+          }
+        } catch (err) {
+          logger.error(`failed to persist envelope: ${describe(err)}`);
+        }
+      })
+      .catch((err: unknown) => {
+        logger.error(`failed to process envelope: ${describe(err)}`);
+      })
+      .finally(() => {
+        queued -= 1;
+        if (queued === 0) child.stdout?.resume();
+      });
   });
 
   // signal-cli logs its own diagnostics to stderr -- forward them, prefixed, so
@@ -274,8 +289,10 @@ function runOnce(
       signal?.removeEventListener("abort", onAbort);
       rl.close();
       errRl.close();
-      logger.info(`run ended: ${seen} envelopes seen, ${inserted} new rows stored`);
-      resolve();
+      void pending.finally(() => {
+        logger.info(`run ended: ${seen} envelopes seen, ${inserted} new rows stored`);
+        resolve();
+      });
     });
   });
 }
@@ -288,12 +305,12 @@ function runOnce(
 // this runs (no separate wait/poll needed -- if it's genuinely missing,
 // e.g. --ignore-attachments was set some other way, this just logs and skips
 // that one attachment rather than failing the whole message).
-function ingestAttachments(
+async function ingestAttachments(
   row: StoredRow,
   config: DaemonConfig,
-  store: MessageStore,
+  store: Store,
   logger: DaemonLogger,
-): void {
+): Promise<void> {
   for (const att of row.rawAttachments) {
     const id = att.id as string; // rawAttachmentsOf() already filtered to id !== undefined/""
     const srcPath = join(config.attachmentsSourceDir, id);
@@ -306,7 +323,7 @@ function ingestAttachments(
       if (!existsSync(destPath)) {
         copyFileSync(srcPath, destPath);
       }
-      const inserted = store.insertAttachment(attachmentRow(row, att, destPath));
+      const inserted = await store.insertAttachment(attachmentRow(row, att, destPath));
       if (inserted)
         logger.info(`ingested attachment ${id} (${att.filename ?? att.contentType ?? "?"})`);
     } catch (err) {

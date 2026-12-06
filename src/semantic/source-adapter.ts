@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { SourceAdapter } from "@myceliumhq/index";
-import { type MessageStore, parseIndexMessageId } from "../ingest/store.js";
+import type { Store } from "../ingest/async-store.js";
+import { parseIndexMessageId } from "../ingest/store.js";
 
 function hashContent(content: string): string {
   return createHash("sha256").update(content).digest("hex");
@@ -20,11 +21,22 @@ const PAGE_SIZE = 500;
 // re-ingest as the same row), so listChanged is purely append-driven and
 // keyed on the ts watermark; contentHash still lets @myceliumhq/index dedup
 // re-indexing the same row after a resumption.
-export function createSignalSourceAdapter(store: MessageStore): SourceAdapter<string> & {
+export function createSignalSourceAdapter(
+  store: Store | (() => Promise<Store>),
+): SourceAdapter<string> & {
   listAll(cursor: string | undefined): AsyncIterable<{ cursor: string; id: string }>;
   resolveQueryId(indexId: string): string;
   getCurrent(id: string): Promise<{ content: string; contentHash: string; modifiedAt: string }>;
 } {
+  let opening: Promise<Store> | undefined;
+  const getStore = () => {
+    if (typeof store !== "function") return Promise.resolve(store);
+    opening ??= store().catch((error: unknown) => {
+      opening = undefined;
+      throw error;
+    });
+    return opening;
+  };
   return {
     name: "signal",
 
@@ -37,7 +49,7 @@ export function createSignalSourceAdapter(store: MessageStore): SourceAdapter<st
       )
         throw new Error("invalid Signal recovery cursor");
       while (true) {
-        const rows = store.indexableAfterRowId(after, PAGE_SIZE);
+        const rows = await (await getStore()).indexableAfterRowId(after, PAGE_SIZE);
         for (const row of rows) {
           after = row.cursor;
           yield { cursor: String(row.cursor), id: row.id };
@@ -52,7 +64,7 @@ export function createSignalSourceAdapter(store: MessageStore): SourceAdapter<st
     },
 
     async getCurrent(id) {
-      const row = store.indexableMessage(id);
+      const row = await (await getStore()).indexableMessage(id);
       if (!row) throw new Error("Signal message is unavailable for indexing");
       return {
         content: row.body,
@@ -70,7 +82,9 @@ export function createSignalSourceAdapter(store: MessageStore): SourceAdapter<st
       if (!Number.isFinite(sinceMs)) sinceMs = -8640000000000000;
       let afterSource: string | null = null;
       while (true) {
-        const rows = store.changedForIndex(sinceMs, PAGE_SIZE, afterSource);
+        const rows: { id: string; source: string; body: string; ts: number }[] = await (
+          await getStore()
+        ).changedForIndex(sinceMs, PAGE_SIZE, afterSource);
         if (rows.length === 0) return;
         for (const row of rows) {
           yield {
@@ -87,13 +101,13 @@ export function createSignalSourceAdapter(store: MessageStore): SourceAdapter<st
 
     // Deletion backstop for legacy reconcile(), including tombstones and pruning.
     async *listAllIds() {
-      for (const id of store.allIndexableIds()) {
+      for (const id of await (await getStore()).allIndexableIds()) {
         yield id;
       }
     },
 
     async fetchContent(id) {
-      return store.bodyForId(id);
+      return (await getStore()).bodyForId(id);
     },
   };
 }

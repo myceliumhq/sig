@@ -1,4 +1,4 @@
-import type { MessageStore } from "../ingest/store.js";
+import type { Store } from "../ingest/async-store.js";
 import type { SemanticSearchHandle } from "../semantic/handle.js";
 import type { SignalClient } from "../signal-client.js";
 
@@ -8,6 +8,6 @@ import type { SignalClient } from "../signal-client.js";
 // (optional) sidecar handle for hybrid search.
 export interface SignalToolDeps {
   client: SignalClient;
-  store: MessageStore;
+  store: Store;
   semantic: SemanticSearchHandle;
 }

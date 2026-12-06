@@ -32,6 +32,7 @@
   "bin": {
     "sig": "./dist/cli/index.js",
     "sig-server": "./dist/server.js",
+    "sig-migrate-postgres": "./dist/migrate-postgres.js",
     "sig-semanticd": "./dist/semanticd-bin.js"
   },
   "files": [
@@ -55,6 +56,7 @@
     "@myceliumhq/mcp": "^0.1.0",
     "@myceliumhq/semanticd": "^2.1.0",
     "@myceliumhq/toolkit": "^0.1.0",
+    "pg": "^8.23.1",
     "typebox": "^1.4.6"
   },
   "devDependencies": {
@@ -62,6 +64,7 @@
     "@myceliumhq/dev-config": "^0.1.0",
     "@semantic-release/git": "^11.0.1",
     "@types/node": "^26.6.6",
+    "@types/pg": "^8.23.1",
     "semantic-release": "^25.0.9",
     "tsx": "^4.23.15",
     "typescript": "7.0.2",
