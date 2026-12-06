@@ -30,9 +30,10 @@ export function createSignalSourceAdapter(store: MessageStore): SourceAdapter<st
       // resumption watermark (set to the last item of each page) advances
       // monotonically instead of excluding older-but-unseen messages.
       let sinceMs = since ? Date.parse(since) : Number.NaN;
-      if (!Number.isFinite(sinceMs)) sinceMs = 0;
+      if (!Number.isFinite(sinceMs)) sinceMs = -8640000000000000;
+      let afterSource: string | null = null;
       while (true) {
-        const rows = store.changedForIndex(sinceMs, PAGE_SIZE);
+        const rows = store.changedForIndex(sinceMs, PAGE_SIZE, afterSource);
         if (rows.length === 0) return;
         for (const row of rows) {
           yield {
@@ -41,6 +42,7 @@ export function createSignalSourceAdapter(store: MessageStore): SourceAdapter<st
             modifiedAt: new Date(row.ts).toISOString(),
           };
           sinceMs = row.ts;
+          afterSource = row.source;
         }
         if (rows.length < PAGE_SIZE) return;
       }
