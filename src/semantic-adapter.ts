@@ -1,4 +1,3 @@
-import type { SourceAdapter } from "@myceliumhq/index";
 import { MessageStore } from "./ingest/store.js";
 import { resolveDbPath } from "./paths.js";
 import { createSignalSourceAdapter } from "./semantic/source-adapter.js";
@@ -13,7 +12,7 @@ export { createSignalSourceAdapter } from "./semantic/source-adapter.js";
 // location from SIGNAL_DB (or the default state-dir path) -- unlike ppl/tri,
 // there's no remote API to authenticate against; the adapter indexes the local
 // SQLite store the ingestion daemon writes. Point SIGNAL_DB at that same store.
-export function createAdapter(): SourceAdapter<string> {
+export function createAdapter(): ReturnType<typeof createSignalSourceAdapter> {
   const store = new MessageStore(resolveDbPath());
   return createSignalSourceAdapter(store);
 }
